@@ -57,10 +57,7 @@ impl Token {
         let status = match self.expires() {
             None => "Does not say when it expires".to_string(),
             Some(expires) if expires <= sent => {
-                format!(
-                    "Had expired when it was sent, at {}",
-                    date_and_time(expires)
-                )
+                format!("Had expired before it was sent: {}", date_and_time(expires))
             }
             Some(expires) => format!("Valid until {}", date_and_time(expires)),
         };

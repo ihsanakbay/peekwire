@@ -90,7 +90,7 @@ impl MockEditor {
     fn set_file(&mut self, file: Option<PathBuf>) {
         self.form.body_note = file
             .as_ref()
-            .map(|it| format!("Read from {} for every request", it.display()));
+            .map(|it| format!("Read again from {} for each request", it.display()));
         self.file = file;
     }
 
@@ -165,9 +165,8 @@ impl Peekwire {
             Some(index) => self.edit_mock(index),
             None => {
                 self.mock_editor = MockEditor::new(&mock);
-                self.mock_editor.form.body_hint = loses_body.then_some(
-                    "Empty, because the response's body is not text or was not recorded.",
-                );
+                self.mock_editor.form.body_hint = loses_body
+                    .then_some("Empty because the response body is not text or was not recorded.");
             }
         }
     }
@@ -269,7 +268,7 @@ fn recorded_mock(exchange: &Exchange) -> Mock {
         for name in Mock::TRANSFER_HEADERS {
             mock.headers.remove(name);
         }
-        let body = response_text(exchange).map(|text| body_text(text.as_bytes()).text);
+        let body = response_text(exchange).map(|text| body_text(text.as_bytes(), None).text);
         mock.body = MockBody::Text(body.unwrap_or_default());
     }
     mock
@@ -372,7 +371,7 @@ pub fn mock_dialog(state: &Peekwire, kit: &Kit, overlays: &mut Vec<El>) {
         let field = Field::new().label(label).control(control).build(kit);
         field.w(0.).grow(1.).min_w(0.)
     };
-    let hangs_label = "Never answer, so that the request times out";
+    let hangs_label = "Never answer, so the request times out";
     let hangs = Switch::new(editor.hangs)
         .label(hangs_label)
         .hide_label()

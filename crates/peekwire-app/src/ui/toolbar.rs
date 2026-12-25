@@ -106,7 +106,7 @@ fn actions_menu(state: &Peekwire, has_all_buttons: bool, kit: &Kit, overlays: &m
     } else {
         (&glyphs::CHEVRON_DOWN, kit.c.icon_muted)
     };
-    let help = "What you can do with the selected request";
+    let help = "Actions for the selected request";
     let toggle = |state: &mut Peekwire| state.shows_actions = !state.shows_actions;
     let button = if has_all_buttons {
         IconButton::new(glyph)
@@ -227,7 +227,7 @@ fn mac_button(is_on: bool, kit: &Kit) -> El {
             }
         })
         .pressed(is_on)
-        .help("Record the requests of the apps on this Mac")
+        .help("Record requests from apps on this Mac")
         .on_press(Peekwire::toggle_mac)
         .build(kit)
 }
@@ -244,6 +244,7 @@ fn status(state: &Peekwire, kit: &Kit) -> El {
         _ if paused == 1 => ("1 request paused".to_string(), kit.c.warning.fg),
         _ if paused > 1 => (format!("{paused} requests paused"), kit.c.warning.fg),
         _ if let Some(error) = &state.error => (error.clone(), kit.c.danger.fg),
+        _ if let Some(error) = &state.claude_error => (error.clone(), kit.c.danger.fg),
         SimulatorStatus::Failed(error) => (error.clone(), kit.c.danger.fg),
         _ if !state.is_recording => ("Recording stopped".to_string(), kit.c.warning.fg),
         _ if !recorded.is_empty() => {
@@ -332,7 +333,7 @@ pub fn simulator_button(status: &SimulatorStatus, kit: &Kit) -> El {
         SimulatorStatus::Disconnected | SimulatorStatus::Failed(_) => (
             "Connect Simulator",
             true,
-            "Record the requests of the simulators",
+            "Record requests from simulators and emulators",
         ),
     };
     let mut button = Button::new(label)

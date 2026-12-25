@@ -55,38 +55,38 @@ pub fn android_setup_dialog(state: &Peekwire, kit: &Kit, overlays: &mut Vec<El>)
         .w_full()
         .gap(20.)
         .child(paragraph(
-            "An emulator with Google Play does not let Peekwire install its certificate. Until you \
-             do these steps, apps on it cannot open https addresses while Peekwire is connected.",
+            "Emulators with Google Play do not let Peekwire install its certificate. Follow these \
+             steps, or apps on them cannot open https addresses while Peekwire is connected.",
             kit,
         ))
         .child(step(
             "1. Install the certificate in the emulator",
-            "Search for “CA certificate” in the emulator's Settings, open it and choose CA \
-             Certificate again. Then choose Install Anyway and pick peekwire.crt.",
+            "In the emulator's Settings, search for “CA certificate” and open it. Choose CA \
+             Certificate again, then Install Anyway, and pick peekwire.crt.",
             kit,
         ))
         .child(
             step(
                 "2. Let your app accept it",
-                "Save this as res/xml/network_security_config.xml. It only changes debug builds. \
-                 With such a file Android ignores usesCleartextTraffic. If your app opens http \
-                 addresses, also add <base-config cleartextTrafficPermitted=\"true\" /> to it. That \
-                 line counts for release builds too, so take it out again before you publish.",
+                "Save this as res/xml/network_security_config.xml. It only affects debug builds. \
+                 With this file, Android ignores usesCleartextTraffic. If your app uses http \
+                 addresses, also add <base-config cleartextTrafficPermitted=\"true\" /> to it. \
+                 That line also affects release builds, so remove it before you publish.",
                 kit,
             )
             .child(code(state, "copy-security-config", SECURITY_CONFIG, kit)),
         )
         .child(
             step(
-                "3. Name the file in AndroidManifest.xml",
+                "3. Add the file to AndroidManifest.xml",
                 "Add this to the <application> tag, then run your app again.",
                 kit,
             )
             .child(code(state, "copy-manifest", MANIFEST_ATTRIBUTE, kit)),
         )
         .child(paragraph(
-            "None of this is needed for an emulator with a “Google APIs” system image: there \
-             Peekwire installs the certificate itself, for all apps.",
+            "Emulators with a “Google APIs” system image do not need this. Peekwire installs the \
+             certificate there for all apps.",
             kit,
         ));
     Dialog::new("android-setup", "Set Up Android")

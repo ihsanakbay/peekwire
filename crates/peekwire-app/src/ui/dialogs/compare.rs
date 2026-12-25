@@ -5,6 +5,7 @@ use std::{
     str,
 };
 
+use encoding_rs::Encoding;
 use hudsucker::hyper::HeaderMap;
 use rune::{Color, El, col, row, text};
 use rune_kit::{
@@ -15,7 +16,7 @@ use rune_kit::{
 use crate::{
     app::Peekwire,
     exchanges::{
-        body_text::{body_text, fields_text, format_size, header_fields},
+        body_text::{body_text, charset, decode, fields_text, format_size, header_fields},
         table::{Exchange, Outcome},
     },
     proxy::{Message, Mock},
@@ -54,7 +55,7 @@ impl Other<'_> {
         match self {
             Self::Mock(mock) => vec![
                 match mock.body.read() {
-                    Ok(body) => Part::body(&body),
+                    Ok(body) => Part::body(&body, charset(&mock.headers)),
                     Err(error) => Part::text(&format!("Could not read the file: {error}")),
                 },
                 Part::head(&mock.status, &mock.headers),
@@ -110,15 +111,15 @@ impl Part {
         }
     }
 
-    fn body(body: &[u8]) -> Self {
-        if str::from_utf8(body).is_err() {
+    fn body(body: &[u8], charset: Option<&'static Encoding>) -> Self {
+        if decode(body, charset).is_none() {
             // Tells two bodies of the same size apart.
             let mut hasher = DefaultHasher::new();
             body.hash(&mut hasher);
             let size = format_size(body.len());
             return Self::text(&format!("Binary data, {size}, #{:x}", hasher.finish()));
         }
-        let body = body_text(body);
+        let body = body_text(body, charset);
         Self {
             is_json: body.is_json,
             ..Self::text(&body.text)
@@ -127,7 +128,7 @@ impl Part {
 
     fn message_body(message: &Message) -> Self {
         match &message.body {
-            Some(body) => Self::body(body),
+            Some(body) => Self::body(body, charset(&message.headers)),
             None if message.is_arriving => Self::text("Still arriving"),
             None => Self::text("Not recorded"),
         }

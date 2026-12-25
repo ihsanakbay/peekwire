@@ -40,12 +40,10 @@ use crate::{
     simulator::Device,
     time::local_date,
     ui::{
-        contact::Contact,
         detail::{DETAIL_KEY, Detail, Section, Side, detail_pane},
         dialogs::{
             android_setup::android_setup_dialog,
             breakpoint_editor::{BreakpointEditor, breakpoint_dialog},
-            claude_setup::claude_setup_dialog,
             compare::{Comparison, comparison_dialog},
             form::MessageForm,
             local_server_editor::{LocalServerEditor, local_server_dialog},
@@ -55,6 +53,7 @@ use crate::{
             reroute_editor::{RerouteEditor, reroute_dialog},
             slowdown_editor::{SlowdownEditor, slowdown_dialog},
         },
+        feedback::Feedback,
         filter_bar::with_filter_bar,
         find::{FIND_KEY, Matches, reveal_match},
         notice::notice,
@@ -198,16 +197,17 @@ pub struct Peekwire {
     pub comparison: Comparison,
     pub quick_open: QuickOpen,
     pub shows_android_setup: bool,
-    pub shows_claude_setup: bool,
     /// What the user runs to connect Claude Code. `None` while it cannot connect.
     pub claude_command: Option<String>,
+    /// Why Claude Code cannot connect although the user wants it to.
+    pub claude_error: Option<String>,
     pub settings: Settings,
     /// Where the settings are saved. `None` keeps them only until Peekwire quits.
     pub settings_file: Option<PathBuf>,
     pub settings_window: SettingsWindow,
     pub updates: Updates,
     pub usage: Usage,
-    pub contact: Contact,
+    pub feedback: Feedback,
     /// Whether macOS opens Peekwire when the user logs in. `None` until it was asked.
     pub login_item: Option<LoginItemStatus>,
     /// Whether this Mac trusts the certificate. `None` until it was asked, and while that changes.
@@ -289,14 +289,14 @@ impl Peekwire {
             comparison: Comparison::default(),
             quick_open: QuickOpen::default(),
             shows_android_setup: false,
-            shows_claude_setup: false,
             claude_command: None,
+            claude_error: None,
             settings: Settings::default(),
             settings_file: None,
             settings_window: SettingsWindow::default(),
             updates: Updates::default(),
             usage: Usage::default(),
-            contact: Contact::default(),
+            feedback: Feedback::default(),
             login_item: None,
             trusts_certificate: None,
             app: None,
@@ -516,7 +516,6 @@ impl Peekwire {
             || self.comparison.is_open
             || self.quick_open.is_open
             || self.shows_android_setup
-            || self.shows_claude_setup
     }
 
     /// Goes to the search field of the pane that the user is in.
@@ -823,7 +822,6 @@ pub fn view(state: &Peekwire, cx: &mut Cx<Peekwire>) -> El {
     comparison_dialog(state, kit, &mut overlays);
     quick_open_dialog(state, kit, &mut overlays);
     android_setup_dialog(state, kit, &mut overlays);
-    claude_setup_dialog(state, kit, &mut overlays);
     notice(state, kit, &mut overlays);
     rune_kit::root(window, overlays)
 }

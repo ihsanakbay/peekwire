@@ -131,7 +131,7 @@ pub fn local_server_dialog(state: &Peekwire, kit: &Kit, overlays: &mut Vec<El>) 
         .build(kit)
         .key("local-server-port");
     let server_error = if editor.is_circular(&servers) {
-        Some("Peekwire itself answers at this port")
+        Some("Peekwire uses this port itself")
     } else {
         (!editor.server.text.is_empty() && editor.server().is_none())
             .then_some("Start with http:// or https:// and leave out the path")

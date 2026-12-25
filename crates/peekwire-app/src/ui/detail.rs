@@ -16,7 +16,9 @@ use rune_kit::{
 use crate::{
     app::{Peekwire, separator},
     exchanges::{
-        body_text::{body_text, fields_text, format_size, header_fields, json_folds, query_fields},
+        body_text::{
+            body_text, charset, fields_text, format_size, header_fields, json_folds, query_fields,
+        },
         jwt::token_fields,
         table::{Exchange, Messages, Outcome},
     },
@@ -342,14 +344,14 @@ impl Content {
         match &message.body {
             None if message.is_arriving => Self::Note("Still arriving".to_string()),
             None => Self::Note(
-                "Not recorded: the body is a live stream, larger than 10 MB or was removed to \
-                 save memory"
+                "Not recorded. The body is a live stream, is larger than 10 MB, or was removed to \
+                 save memory."
                     .to_string(),
             ),
             Some(body) if body.is_empty() => Self::Note("No body".to_string()),
             Some(body) if message.is_image() => Self::Image(images.load(body.to_vec())),
             Some(body) => {
-                let body = body_text(body);
+                let body = body_text(body, charset(&message.headers));
                 let folds = if body.is_json {
                     json_folds(&body.text)
                 } else {
@@ -417,7 +419,7 @@ fn message_rows(messages: &[WebSocketMessage], first: usize) -> Vec<MessageRow> 
         let (facts, text) = match message.data.split_at_checked(2) {
             _ if !message.closes => (
                 format!("{time}  ·  {}", format_size(message.data.len())),
-                body_text(&message.data).text,
+                body_text(&message.data, None).text,
             ),
             // The reason is a code of two bytes and a text, or nothing at all.
             Some((code, reason)) => {
@@ -793,20 +795,19 @@ fn message_row(message: &MessageRow, part: usize, matches: &Matches, kit: &Kit) 
 fn encrypted_note(state: &Peekwire, app: &str, kit: &Kit) -> El {
     if state.reads_app(app) {
         let message = format!(
-            "This connection was encrypted. Peekwire reads the next ones that {app} opens. Quit \
-             {app} and open it again if nothing shows up."
+            "This connection was encrypted. Peekwire will read new ones from {app}. If none show \
+             up, quit {app} and open it again."
         );
         return note(&message, kit);
     }
     let name = app.to_string();
     let message = format!(
-        "This connection is encrypted. To see its requests, let Peekwire read the HTTPS of {app}. \
+        "This connection is encrypted. To see its requests, let Peekwire read HTTPS from {app}. \
          The first time, macOS asks for your password to trust Peekwire's certificate.\n\n\
-         Some apps accept only their own certificates. They cannot connect until you turn this off \
-         again."
+         Some apps only trust their own certificates. They cannot connect until you turn this off."
     );
     note(&message, kit).gap(16.).child(
-        Button::new(format!("Read HTTPS of {app}"))
+        Button::new(format!("Read HTTPS from {app}"))
             .icon(&glyphs::EYE)
             .on_press(move |state: &mut Peekwire| state.toggle_reading(&name))
             .build(kit)
@@ -818,11 +819,11 @@ fn encrypted_note(state: &Peekwire, app: &str, kit: &Kit) -> El {
 fn rejected_note(state: &Peekwire, exchange: &Exchange, kit: &Kit) -> El {
     let app = &exchange.app;
     let what = format!(
-        "{app} closed this connection right after it saw Peekwire's certificate, most likely \
-         because it does not accept it. Its requests did not reach the server."
+        "{app} closed this connection, probably because it does not trust Peekwire's certificate. \
+         Its requests did not reach the server."
     );
     if state.is_to_set_up(&exchange.device) {
-        let message = format!("{what}\n\nThis emulator and your app have to be set up first.");
+        let message = format!("{what}\n\nSet up this emulator and your app first.");
         return note(&message, kit).gap(16.).child(
             Button::new("Set Up Android…")
                 .on_press(Peekwire::open_android_setup)
@@ -830,14 +831,13 @@ fn rejected_note(state: &Peekwire, exchange: &Exchange, kit: &Kit) -> El {
                 .key("set-up-android"),
         );
     }
-    let pinning = "Some apps accept only their own certificates (certificate pinning).";
+    let pinning = "Some apps only trust their own certificates (certificate pinning).";
     if state.exchanges.is_mac_app(app) && state.reads_app(app) {
         let name = app.clone();
-        let message = format!(
-            "{what}\n\n{pinning} {app} can connect again when Peekwire stops reading its HTTPS."
-        );
+        let message =
+            format!("{what}\n\n{pinning} To let {app} connect again, stop reading its HTTPS.");
         return note(&message, kit).gap(16.).child(
-            Button::new(format!("Stop Reading HTTPS of {app}"))
+            Button::new(format!("Stop Reading HTTPS from {app}"))
                 .icon(&glyphs::EYE_OFF)
                 .on_press(move |state: &mut Peekwire| state.toggle_reading(&name))
                 .build(kit)
@@ -845,8 +845,8 @@ fn rejected_note(state: &Peekwire, exchange: &Exchange, kit: &Kit) -> El {
         );
     }
     let message = format!(
-        "{what}\n\n{pinning} If it is your own app, turn pinning off in debug builds. If it was \
-         already open when you connected, open it again."
+        "{what}\n\n{pinning} If this is your app, turn off pinning in debug builds. If it was open \
+         before you connected, quit it and open it again."
     );
     note(&message, kit)
 }

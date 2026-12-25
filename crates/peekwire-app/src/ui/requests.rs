@@ -321,7 +321,7 @@ pub fn empty_state(state: &Peekwire, kit: &Kit) -> El {
     let (title, hint, button) = if !state.exchanges.is_empty() {
         (
             "No matching requests",
-            "Other requests are recorded, but the filters leave them out.",
+            "Your filters hide all the requests.",
             Some(
                 Button::new("Clear Filters")
                     .on_press(Peekwire::reset_filter)
@@ -334,14 +334,14 @@ pub fn empty_state(state: &Peekwire, kit: &Kit) -> El {
             state.status.as_str(),
             Some(
                 Button::new("Open Settings")
-                    .on_press(Peekwire::open_settings)
+                    .on_press(Peekwire::show_ports)
                     .build(kit),
             ),
         )
     } else if !state.is_recording {
         (
             "Recording is stopped",
-            "Requests still reach their servers, but they are not listed here.",
+            "Your apps still work, but new requests are not shown here.",
             Some(
                 Button::new("Start Recording")
                     .icon(&icons::START)
@@ -352,27 +352,26 @@ pub fn empty_state(state: &Peekwire, kit: &Kit) -> El {
     } else if state.records_mac {
         (
             "Waiting for requests",
-            "Use an app on this Mac and its requests show up here.",
+            "Use an app on this Mac to see its requests here.",
             None,
         )
     } else if let SimulatorStatus::Connected { .. } = state.simulator {
         (
             "Waiting for requests",
-            "Use an app in the simulator and its requests show up here.",
+            "Use an app in the simulator to see its requests here.",
             None,
         )
     } else if let SimulatorStatus::Waiting = state.simulator {
         (
             "Start a simulator or an emulator",
-            "It connects on its own once it is running.",
+            "Peekwire connects to it automatically.",
             None,
         )
     } else {
         (
             "Connect your simulators",
-            "Connect once to see the requests of every iOS simulator and Android emulator you run, \
-             also the next time you open Peekwire. Your proxy settings are restored when you \
-             disconnect or quit.",
+            "See requests from all your iOS simulators and Android emulators. Next time, Peekwire \
+             connects by itself. Your proxy settings are restored when you disconnect or quit.",
             Some(simulator_button(&state.simulator, kit)),
         )
     };

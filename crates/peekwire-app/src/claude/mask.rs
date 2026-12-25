@@ -105,8 +105,9 @@ fn fields(text: &str) -> String {
     while let Some(found) = NAME.captures(rest) {
         let end = found.get_match().end();
         masked += &rest[..found.get_match().start()];
-        // What a login hands over. Elsewhere it is an error's code, which helps.
-        let is_login_code = &found[1] == "code"
+        // What a login hands over, and the keys and signatures of an address. Elsewhere these are
+        // an error's code or the name of a setting, which helps.
+        let is_login_code = ["code", "key", "sig"].contains(&&found[1])
             && found[0].ends_with('=')
             && (masked.is_empty() || masked.ends_with(['?', '&']));
         masked += &found[0];
@@ -199,6 +200,11 @@ mod tests {
             text("https://ada:pw@example.com/cb?code=abc&page=2&access_token=x%2Fy#top"),
             "https://[hidden]@example.com/cb?code=[hidden]&page=2&access_token=[hidden]"
         );
+        assert_eq!(
+            text("https://maps.example.com/api?key=AIzaSyA1&zoom=2&sig=abc"),
+            "https://maps.example.com/api?key=[hidden]&zoom=2&sig=[hidden]"
+        );
+        assert_eq!(text(r#"{"key": "theme"}"#), r#"{"key": "theme"}"#);
         assert_eq!(
             text("user=ada&user%5Bpassword%5D=hunter2"),
             "user=ada&user%5Bpassword%5D=[hidden]"

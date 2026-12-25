@@ -47,10 +47,11 @@ impl Command {
 
 /// The menu with the app's name.
 pub const APP_MENU: &str = "Peekwire";
+pub const HELP_MENU: &str = "Help";
 
 impl Peekwire {
     /// Groups of commands that belong together, each with its menu in the menu bar.
-    pub fn commands(&self) -> [(&'static str, Vec<Command>); 6] {
+    pub fn commands(&self) -> [(&'static str, Vec<Command>); 7] {
         let (title, icon) = if self.is_recording {
             ("Stop Recording", &icons::STOP)
         } else {
@@ -105,6 +106,9 @@ impl Peekwire {
                 state.open_settings();
             })
             .key(','),
+            Command::new("Connect Claude Code…", &glyphs::SPARKLE, |state, _| {
+                state.show_mcp();
+            }),
         ];
         if self.updates.view != View::Disabled {
             settings.push(Command::new(
@@ -115,6 +119,17 @@ impl Peekwire {
                 },
             ));
         }
+        let help = vec![
+            Command::new("Send Feedback…", &icons::MESSAGE, |state, _| {
+                state.show_feedback();
+            }),
+            Command::new("Release Notes", &glyphs::INFO, |state, tx| {
+                state.open_releases(tx);
+            }),
+            Command::new("Peekwire on GitHub", &glyphs::STAR, |state, tx| {
+                state.open_repository(tx);
+            }),
+        ];
         [
             (APP_MENU, settings),
             ("Request", recording),
@@ -122,6 +137,7 @@ impl Peekwire {
             ("File", rules),
             ("File", session),
             ("Request", self.source_commands()),
+            (HELP_MENU, help),
         ]
     }
 
@@ -135,13 +151,17 @@ impl Peekwire {
                     state.switch_simulator(false);
                 }));
             }
-            SimulatorStatus::Disconnected | SimulatorStatus::Failed(_) => {
+            // Without the proxy there is nothing to connect them to.
+            SimulatorStatus::Disconnected | SimulatorStatus::Failed(_)
+                if self.changes.is_some() =>
+            {
                 commands.push(Command::new(
                     "Connect Simulator",
                     &icons::PHONE,
                     |state, _| state.switch_simulator(true),
                 ));
             }
+            SimulatorStatus::Disconnected | SimulatorStatus::Failed(_) => {}
         }
         if self.changes.is_some() {
             let title = if self.records_mac {
@@ -152,13 +172,6 @@ impl Peekwire {
             commands.push(Command::new(title, &icons::LAPTOP, |state, _| {
                 state.toggle_mac();
             }));
-        }
-        if self.changes.is_some() {
-            commands.push(Command::new(
-                "Connect Claude Code…",
-                &glyphs::SPARKLE,
-                |state, _| state.open_claude_setup(),
-            ));
         }
         if self.has_android_setup() {
             commands.push(Command::new(

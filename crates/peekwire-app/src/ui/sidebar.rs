@@ -162,18 +162,15 @@ pub fn sidebar(state: &Peekwire, kit: &Kit, overlays: &mut Vec<El>) -> El {
                         (
                             "Port not available".to_string(),
                             format!(
-                                "Another program may use port {}. Quit it and switch this off and \
-                                 on, or choose another port.",
+                                "Another app may be using port {}. Quit it, then turn this off and \
+                                 on again, or choose a different port.",
                                 it.port
                             ),
                         )
                     } else {
                         (
                             server.to_string(),
-                            format!(
-                                "Passes what apps send to http://localhost:{} on to {server}",
-                                it.port
-                            ),
+                            format!("Forwards http://localhost:{} to {server}", it.port),
                         )
                     };
                     let rule = Rule {
@@ -438,7 +435,7 @@ struct RuleKind {
 const MOCK: RuleKind = RuleKind {
     key: "mock",
     icon: &icons::MOCK,
-    switch_label: "Answer with this mock",
+    switch_label: "Use this mock",
     toggle: |state, index| {
         state.update_mocks(|mocks| mocks[index].is_on = !mocks[index].is_on);
     },
@@ -454,7 +451,7 @@ const MOCK: RuleKind = RuleKind {
 const BREAKPOINT: RuleKind = RuleKind {
     key: "breakpoint",
     icon: &icons::BREAKPOINT,
-    switch_label: "Stop at this breakpoint",
+    switch_label: "Use this breakpoint",
     toggle: |state, index| {
         state
             .breakpoints
@@ -498,7 +495,7 @@ const SLOWDOWN: RuleKind = RuleKind {
 const REROUTE: RuleKind = RuleKind {
     key: "reroute",
     icon: &glyphs::ARROW_RIGHT,
-    switch_label: "Send these requests to the other server",
+    switch_label: "Use this reroute",
     toggle: |state, index| {
         state
             .reroutes
@@ -520,7 +517,7 @@ const REROUTE: RuleKind = RuleKind {
 const LOCAL_SERVER: RuleKind = RuleKind {
     key: "local-server",
     icon: &icons::LAPTOP,
-    switch_label: "Stand in for this server",
+    switch_label: "Use this local server",
     toggle: |state, index| {
         state.update_local_servers(|servers| servers[index].is_on = !servers[index].is_on);
     },
@@ -639,7 +636,7 @@ fn group_row(mocks: &[Mock], group: &str, places: &[usize], is_open: bool, kit: 
     let [switched, toggled, target] = [(); 3].map(|()| group.to_string());
     let switch = Switch::new(is_on)
         .control_size(ControlSize::Mini)
-        .label("Answer with the mocks of this group")
+        .label("Use the mocks in this group")
         .hide_label()
         .on_toggle(move |state: &mut Peekwire| {
             state.update_mocks(|mocks| {
@@ -689,7 +686,7 @@ fn scenario_row(mocks: &[Mock], group: &str, name: &str, kit: &Kit) -> El {
             state.update_mocks(|mocks| mock_groups::use_scenario(mocks, &group, &used));
         })
         .build(kit)
-        .help("Turn on the mocks of this scenario and turn off the others of the group")
+        .help("Turn on this scenario's mocks and turn off the others in the group")
         .key(key)
         .on_secondary_press(move |state: &mut Peekwire, press, _| {
             let target = MenuTarget::Scenario {

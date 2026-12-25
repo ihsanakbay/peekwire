@@ -62,6 +62,11 @@ impl Connection {
         !self.trusting.is_empty()
     }
 
+    /// The simulators whose apps accept Peekwire's certificate.
+    pub fn trusting(&self) -> &BTreeSet<String> {
+        &self.trusting
+    }
+
     /// Connects the simulators that started since the last call and returns all that
     /// are connected.
     pub fn refresh(&mut self) -> anyhow::Result<Vec<Device>> {

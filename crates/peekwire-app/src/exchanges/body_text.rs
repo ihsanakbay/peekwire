@@ -1,6 +1,9 @@
 //! Turns captured bodies into text for the detail view.
 
-use hudsucker::hyper::HeaderMap;
+use std::{borrow::Cow, str};
+
+use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
+use hudsucker::hyper::{HeaderMap, header::CONTENT_TYPE};
 use rune_kit::FoldRange;
 
 /// Every fold has a button, and thousands of them slow the window down.
@@ -11,17 +14,47 @@ pub struct BodyText {
     pub is_json: bool,
 }
 
-pub fn body_text(body: &[u8]) -> BodyText {
-    match std::str::from_utf8(body) {
-        Ok(text) => match format_json(text) {
+/// `charset` is the one from [`charset`], for a body that has headers.
+pub fn body_text(body: &[u8], charset: Option<&'static Encoding>) -> BodyText {
+    match decode(body, charset) {
+        Some(text) => match format_json(&text) {
             Some(text) => BodyText {
                 text,
                 is_json: true,
             },
             None => plain(text),
         },
-        Err(_) => plain(format!("Binary data, {}", format_size(body.len()))),
+        None => plain(format!("Binary data, {}", format_size(body.len()))),
     }
+}
+
+/// The charset that the content type names, when it is another one than UTF-8.
+pub fn charset(headers: &HeaderMap) -> Option<&'static Encoding> {
+    let kind = headers.get(CONTENT_TYPE)?.to_str().ok()?;
+    let label = kind.split(';').skip(1).find_map(|it| {
+        let (name, label) = it.split_once('=')?;
+        let is_charset = name.trim().eq_ignore_ascii_case("charset");
+        is_charset.then(|| label.trim().trim_matches('"'))
+    })?;
+    Encoding::for_label(label.as_bytes()).filter(|it| *it != UTF_8)
+}
+
+/// The text of `body`, or `None` when it is not text.
+pub fn decode<'a>(body: &'a [u8], charset: Option<&'static Encoding>) -> Option<Cow<'a, str>> {
+    let is_utf16 = |it: &&'static Encoding| [UTF_16LE, UTF_16BE].contains(it);
+    let marked = || Encoding::for_bom(body).map(|it| it.0);
+    // Comes first, because UTF-16 can pass for UTF-8 with empty characters in it.
+    let utf16 = charset
+        .filter(is_utf16)
+        .or_else(|| marked().filter(is_utf16));
+    // Many servers name another charset than the one they use, so UTF-8 comes before the rest.
+    if utf16.is_none()
+        && let Ok(text) = str::from_utf8(body)
+    {
+        return Some(Cow::Borrowed(text));
+    }
+    let (text, _, has_errors) = utf16.or(charset)?.decode(body);
+    (!has_errors).then_some(text)
 }
 
 pub fn plain(text: impl Into<String>) -> BodyText {
@@ -190,7 +223,7 @@ mod tests {
 
     #[test]
     fn indents_json() {
-        let body = body_text(br#"{"b":[1, 2],"a":{},"c":[ ]}"#);
+        let body = body_text(br#"{"b":[1, 2],"a":{},"c":[ ]}"#, None);
 
         assert!(body.is_json);
         assert_eq!(
@@ -201,7 +234,7 @@ mod tests {
 
     #[test]
     fn folds_objects_and_arrays() {
-        let body = body_text(br#"{"b":[1, 2],"a":{},"s":"{","c":[{"d":"]"}]}"#);
+        let body = body_text(br#"{"b":[1, 2],"a":{},"s":"{","c":[{"d":"]"}]}"#, None);
 
         let mut folds = json_folds(&body.text);
         folds.sort_by_key(|it| it.start_line);
@@ -213,14 +246,20 @@ mod tests {
 
     #[test]
     fn folds_only_the_outer_levels_of_long_json() {
-        let body = body_text(format!("[{}[1]]", "[1],".repeat(MAX_FOLDS)).as_bytes());
+        let body = body_text(
+            format!("[{}[1]]", "[1],".repeat(MAX_FOLDS)).as_bytes(),
+            None,
+        );
 
         assert_eq!(json_folds(&body.text).len(), 1);
     }
 
     #[test]
     fn keeps_numbers_and_strings_as_sent() {
-        let body = body_text(br#"{"n":1.10,"id":12345678901234567890123,"s":"a\"{,: }"}"#);
+        let body = body_text(
+            br#"{"n":1.10,"id":12345678901234567890123,"s":"a\"{,: }"}"#,
+            None,
+        );
 
         assert_eq!(
             body.text,
@@ -247,8 +286,38 @@ mod tests {
 
     #[test]
     fn shows_other_bodies_without_changes() {
-        assert_eq!(body_text(b"a=1&b=2").text, "a=1&b=2");
-        assert!(!body_text(b"a=1&b=2").is_json);
-        assert_eq!(body_text(&[0xff, 0xd8]).text, "Binary data, 2 B");
+        assert_eq!(body_text(b"a=1&b=2", None).text, "a=1&b=2");
+        assert!(!body_text(b"a=1&b=2", None).is_json);
+        assert_eq!(body_text(&[0xff, 0xd8], None).text, "Binary data, 2 B");
+    }
+
+    #[test]
+    fn reads_text_in_the_charset_of_its_headers() {
+        let charset_of = |kind: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(CONTENT_TYPE, kind.parse().unwrap());
+            charset(&headers)
+        };
+        let turkish = charset_of("text/html; charset=ISO-8859-9");
+        // "ışık" and "{"ad":"Çağrı"}".
+        assert_eq!(body_text(b"\xfd\xfe\xfdk", turkish).text, "ışık");
+        let json = body_text(b"{\"ad\":\"\xc7a\xf0r\xfd\"}", turkish);
+        assert!(json.is_json && json.text.contains("Çağrı"), "{}", json.text);
+        assert_eq!(body_text(b"\xfd\xfe\xfdk", None).text, "Binary data, 4 B");
+
+        // A server that names the wrong charset.
+        assert_eq!(body_text("ışık".as_bytes(), turkish).text, "ışık");
+        assert_eq!(charset_of("text/html; charset=\"utf-8\""), None);
+        assert_eq!(charset_of("text/html"), None);
+        assert_eq!(charset_of("text/html; charset=klingon"), None);
+
+        let utf16 = charset_of("text/plain; charset=utf-16le");
+        assert_eq!(body_text(b"o\0k\0", utf16).text, "ok");
+        // Says with its first bytes what it is.
+        assert_eq!(body_text(b"\xff\xfeo\0k\0", None).text, "ok");
+        // Japanese text that breaks off in the middle of a character.
+        let japanese = charset_of("text/plain; charset=shift_jis");
+        assert_eq!(body_text(b"\x82\xa0", japanese).text, "あ");
+        assert_eq!(body_text(b"\x82", japanese).text, "Binary data, 1 B");
     }
 }

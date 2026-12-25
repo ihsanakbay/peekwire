@@ -4,9 +4,15 @@ use std::{
     ffi::OsStr,
     os::unix::process::CommandExt,
     process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
 use anyhow::Context;
+
+/// How long the script may take. One that hangs, such as on an emulator that does not answer, would
+/// keep the user from disconnecting and from quitting.
+const MAX_RUN_TIME: Duration = Duration::from_secs(15);
 
 /// Runs a script when it is dropped.
 ///
@@ -35,6 +41,15 @@ impl Restorer {
 impl Drop for Restorer {
     fn drop(&mut self) {
         drop(self.0.stdin.take());
-        let _ = self.0.wait();
+        let started = Instant::now();
+        while let Ok(None) = self.0.try_wait() {
+            if started.elapsed() > MAX_RUN_TIME {
+                // SAFETY: only sends a signal, to the group that the script has to itself.
+                unsafe { libc::kill(-(self.0.id() as libc::pid_t), libc::SIGKILL) };
+                let _ = self.0.wait();
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 }

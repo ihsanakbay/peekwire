@@ -1,6 +1,6 @@
 [package]
 name = "peekwire-app"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 base64 = "0.23"
+encoding_rs = "0.8"
 http-body-util = "0.1"
 hudsucker = "0.25"
 libc = "0.2"
@@ -31,4 +32,7 @@ id = "com.ihsanakbay.peekwire"
 bin = "peekwire"
 icon = "../../design/Peekwire.icon"
 category = "public.app-category.developer-tools"
+copyright = "© 2026 İhsan Akbay"
+# Peekwire is not tested on older ones.
+min_macos = "26.0"
 formats = ["app"]

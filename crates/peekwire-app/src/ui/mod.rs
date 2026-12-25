@@ -1,9 +1,10 @@
 //! The parts of the window.
 
+pub mod about;
 pub mod command;
-pub mod contact;
 pub mod detail;
 pub mod dialogs;
+pub mod feedback;
 pub mod filter_bar;
 pub mod find;
 pub mod icons;

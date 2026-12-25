@@ -47,7 +47,10 @@ impl Recording {
 
     /// Reads what nobody else has read, up to the size that is kept.
     pub async fn finish(mut self) -> Recorded {
+        // After the last byte of a body, hyper can leave it open until the next request on the
+        // same connection, when the response was sent first. The length tells that it is over.
         while matches!(self.copy, Ok(Some(_)))
+            && !self.is_end_stream()
             && let Some(Ok(_)) = self.frame().await
         {}
         self.copy()

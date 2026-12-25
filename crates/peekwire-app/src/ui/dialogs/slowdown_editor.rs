@@ -203,7 +203,7 @@ fn network_field(editor: &SlowdownEditor, kit: &Kit) -> El {
 }
 
 fn delay_and_speed(editor: &SlowdownEditor, kit: &Kit) -> El {
-    let delay_error = editor.delay().is_none().then_some("A whole number");
+    let delay_error = editor.delay().is_none().then_some("Enter a whole number");
     let delay = TextInput::new(&editor.delay)
         .label("Delay (ms)")
         .width(None)
@@ -214,7 +214,7 @@ fn delay_and_speed(editor: &SlowdownEditor, kit: &Kit) -> El {
     let speed_error = editor
         .speed()
         .is_none()
-        .then_some("A whole number above 0, or nothing");
+        .then_some("Enter 1 or more, or leave it empty");
     let speed = TextInput::new(&editor.speed)
         .label("Download speed (kbit/s)")
         .placeholder("No limit")

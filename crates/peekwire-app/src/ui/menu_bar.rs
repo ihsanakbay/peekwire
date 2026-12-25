@@ -4,7 +4,10 @@ use rune::{App, AppHandle, MenuItem, MenuLocation, Shortcut, Tx};
 
 use crate::app::Peekwire;
 
-use super::{command::APP_MENU, request_action::RequestAction};
+use super::{
+    command::{APP_MENU, HELP_MENU},
+    request_action::RequestAction,
+};
 
 /// Fills the menus, and again whenever something in them changes.
 pub fn with_menu_bar(app: App<Peekwire>) -> App<Peekwire> {
@@ -71,8 +74,8 @@ fn item(
     app: &AppHandle<Peekwire>,
 ) -> MenuItem<Peekwire> {
     let app = app.clone();
-    // What is in there, the settings, has its own window.
-    let needs_main_window = menu != APP_MENU;
+    // What is in there opens in the window of the settings or in the browser.
+    let needs_main_window = ![APP_MENU, HELP_MENU].contains(&menu);
     let action = move |state: &mut Peekwire, tx: &mut Tx| {
         // The menu bar stays when the window is closed.
         if needs_main_window {

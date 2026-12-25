@@ -142,7 +142,7 @@ fn add_menu(state: &Peekwire, kit: &Kit, overlays: &mut Vec<El>) -> El {
     let button = Button::new("Filter")
         .variant(ButtonVariant::GhostMuted)
         .icon(&glyphs::PLUS)
-        .help("Show only some of the requests")
+        .help("Filter the requests")
         .on_press(|state: &mut Peekwire| state.adds_filter = !state.adds_filter)
         .build(kit)
         .key("add-filter");

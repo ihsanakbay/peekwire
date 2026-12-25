@@ -35,7 +35,7 @@ pub fn copy_item(label: &str, text: impl Fn(&Peekwire) -> Option<String> + 'stat
 /// Switches whether the https requests of an app on this Mac are read.
 pub fn read_item(state: &Peekwire, app: &str) -> MenuItem {
     let name = app.to_string();
-    action_item(format!("Read HTTPS of {app}"), move |state, _| {
+    action_item(format!("Read HTTPS from {app}"), move |state, _| {
         state.toggle_reading(&name);
     })
     .icon(&glyphs::EYE)

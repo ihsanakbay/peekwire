@@ -13,7 +13,7 @@ use std::{
     process::Command,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::Ordering,
         mpsc::{self, Receiver, RecvTimeoutError},
     },
     thread,
@@ -26,7 +26,7 @@ use rune::{App, AppHandle, AppSpec, Titlebar, WindowOptions, image::ImageCache};
 use tokio::sync::{mpsc::UnboundedReceiver, oneshot};
 
 use app::{Change, Peekwire, SimulatorStatus};
-use proxy::{Entrance, Entrances, Event, RunningProxy};
+use proxy::{Entrance, Entrances, Event, RunningProxy, ThisMac};
 use saved::{
     breakpoints::Breakpoints,
     local_servers::{LocalServer, LocalServers},
@@ -95,31 +95,35 @@ fn main() {
     let mut read_apps = ReadApps::default();
     let mut local_servers = LocalServers::default();
     let mut layout_file = None;
-    let (status, changes) = match start_proxy(settings.port) {
+    let proxy = start_proxy(settings.port);
+    // Also when the proxy does not start, or the user would take what they made for lost, and what
+    // they make now would be.
+    if let Ok(dir) = data_dir() {
+        let proxy = proxy.as_ref().ok();
+        pins = Pins::load(dir.join("pins"));
+        mocks = Mocks::load(
+            dir.join("mocks.json"),
+            proxy.map(|it| it.mocks.clone()).unwrap_or_default(),
+        );
+        breakpoints = Breakpoints::load(
+            dir.join("breakpoints.json"),
+            proxy.map(|it| it.breakpoints.clone()).unwrap_or_default(),
+        );
+        slowdowns = Slowdowns::load(
+            dir.join("slowdowns.json"),
+            proxy.map(|it| it.slowdowns.clone()).unwrap_or_default(),
+        );
+        reroutes = Reroutes::load(
+            dir.join("reroutes.json"),
+            proxy.map(|it| it.reroutes.clone()).unwrap_or_default(),
+        );
+        let read = proxy.map(|it| it.this_mac.read_apps.clone());
+        read_apps = ReadApps::load(dir.join("read-apps.json"), read.unwrap_or_default());
+        local_servers = LocalServers::load(dir.join("local-servers.json"), Arc::default());
+        layout_file = Some(dir.join("layout.json"));
+    }
+    let (status, changes) = match proxy {
         Ok(proxy) => {
-            pins = Pins::load(proxy.ca_cert.with_file_name("pins"));
-            mocks = Mocks::load(proxy.ca_cert.with_file_name("mocks.json"), proxy.mocks);
-            breakpoints = Breakpoints::load(
-                proxy.ca_cert.with_file_name("breakpoints.json"),
-                proxy.breakpoints,
-            );
-            slowdowns = Slowdowns::load(
-                proxy.ca_cert.with_file_name("slowdowns.json"),
-                proxy.slowdowns,
-            );
-            reroutes = Reroutes::load(
-                proxy.ca_cert.with_file_name("reroutes.json"),
-                proxy.reroutes,
-            );
-            read_apps = ReadApps::load(
-                proxy.ca_cert.with_file_name("read-apps.json"),
-                proxy.this_mac.read_apps,
-            );
-            local_servers = LocalServers::load(
-                proxy.ca_cert.with_file_name("local-servers.json"),
-                Arc::default(),
-            );
-            layout_file = Some(proxy.ca_cert.with_file_name("layout.json"));
             forward_events(proxy.events, app.handle());
             let (sender, changes) = mpsc::channel();
             // Opens the ports of the ones from the last time.
@@ -132,7 +136,7 @@ fn main() {
                     proxy.addr,
                     proxy.entrances,
                     proxy.ca_cert,
-                    proxy.this_mac.is_recorded,
+                    proxy.this_mac,
                     settings.claude_port,
                     app.clone(),
                 );
@@ -230,7 +234,7 @@ fn make_changes(
     proxy: SocketAddr,
     entrances: Entrances,
     ca_cert: PathBuf,
-    is_mac_recorded: Arc<AtomicBool>,
+    this_mac: ThisMac,
     claude_port: u16,
     app: AppHandle<Peekwire>,
 ) {
@@ -273,7 +277,10 @@ fn make_changes(
                 }
             }
         }
-        is_mac_recorded.store(records_mac, Ordering::Relaxed);
+        this_mac.is_recorded.store(records_mac, Ordering::Relaxed);
+        // The apps of all other simulators would not accept the certificate.
+        let trusting = connection.as_ref().map(|it| it.trusting().clone());
+        *this_mac.trusting_simulators.write().unwrap() = Some(trusting.unwrap_or_default());
         let status = match devices {
             Ok(None) => SimulatorStatus::Disconnected,
             Ok(Some(devices)) if devices.is_empty() => SimulatorStatus::Waiting,
@@ -320,7 +327,11 @@ fn make_changes(
                 };
                 let closed = servers.into_iter().filter(is_closed).collect();
                 app.update(move |state, _| {
-                    state.error = error;
+                    // Whoever asked has cleared the last error. Another one stays, such as why
+                    // Claude Code cannot connect.
+                    if error.is_some() {
+                        state.error = error;
+                    }
                     state.closed_servers = closed;
                 });
             }
@@ -400,9 +411,7 @@ fn connect_claude(
     let error = error.filter(|_| command.is_none());
     app.update(move |state, _| {
         state.claude_command = command;
-        if let Some(error) = error {
-            state.error = Some(format!("Claude Code cannot connect: {error:#}"));
-        }
+        state.claude_error = error.map(|it| format!("Claude Code cannot connect: {it:#}"));
     });
 }
 

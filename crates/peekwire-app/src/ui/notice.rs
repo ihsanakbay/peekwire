@@ -34,12 +34,12 @@ fn update_notice(state: &Peekwire, kit: &Kit) -> Option<Toast> {
     let (title, description, action) = match state.updates.view {
         View::Ready(_) => (
             format!("Peekwire {version} is ready"),
-            "It is installed when you quit. Restart to use it now, which empties the list of requests.",
+            "It installs when you quit. Restarting now clears the list of requests.",
             "Restart",
         ),
         _ => (
-            format!("Peekwire {version} is out"),
-            "Peekwire cannot replace itself where it is now, so you have to download it.",
+            format!("Peekwire {version} is available"),
+            "Peekwire cannot update itself in this folder. Download the new version instead.",
             "Download",
         ),
     };
@@ -152,7 +152,7 @@ mod tests {
     fn does_not_cover_a_dialog() {
         let window = window(|state| {
             use_for_days(state);
-            state.shows_claude_setup = true;
+            state.shows_android_setup = true;
         });
 
         assert_eq!(place(&window, "Do you like Peekwire?"), None);

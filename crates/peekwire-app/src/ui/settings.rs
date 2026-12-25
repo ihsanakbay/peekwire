@@ -2,7 +2,8 @@
 
 use rune::{
     ColorScheme, Cx, El, Icon, LoginItemStatus, ScrollSpec, SharedWindowSpec, Shortcut,
-    ShortcutError, TextEdit, Titlebar, WindowHandle, WindowOptions, col, el, icon, row, text,
+    ShortcutError, TextEdit, Titlebar, Transition, WindowHandle, WindowOptions, col, el, icon, row,
+    text,
 };
 use rune_kit::{
     Button, Keybind, Kit, ScrollBar, ScrollBarStyle, SegmentedControl, Select, SelectAppearance,
@@ -21,16 +22,16 @@ use crate::{
 };
 
 use super::{
-    contact,
-    dialogs::android_setup::paragraph,
-    icons,
+    about,
+    dialogs::android_setup::{code, paragraph, step},
+    feedback, icons,
     sidebar::{ROW_GAP, ROW_HEIGHT},
     toolbar::TOOLBAR_HEIGHT,
 };
 
 const WINDOW_KEY: &str = "settings";
 const WINDOW_SIZE: (f32, f32) = (780., 540.);
-const MIN_WINDOW_SIZE: (f32, f32) = (640., 340.);
+const MIN_WINDOW_SIZE: (f32, f32) = (640., 420.);
 const PAGES_WIDTH: f32 = 200.;
 const TILE_SIZE: f32 = 24.;
 
@@ -40,21 +41,25 @@ enum Page {
     General,
     Shortcuts,
     Connections,
+    Mcp,
     Certificate,
     Ports,
     Limits,
-    Contact,
+    Feedback,
+    About,
 }
 
 impl Page {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 9] = [
         Self::General,
         Self::Shortcuts,
         Self::Connections,
+        Self::Mcp,
         Self::Certificate,
         Self::Ports,
         Self::Limits,
-        Self::Contact,
+        Self::Feedback,
+        Self::About,
     ];
 
     fn title(self) -> &'static str {
@@ -62,10 +67,12 @@ impl Page {
             Self::General => "General",
             Self::Shortcuts => "Shortcuts",
             Self::Connections => "Connections",
+            Self::Mcp => "MCP",
             Self::Certificate => "Certificate",
             Self::Ports => "Ports",
             Self::Limits => "Limits",
-            Self::Contact => "Contact",
+            Self::Feedback => "Feedback",
+            Self::About => "About",
         }
     }
 
@@ -74,10 +81,12 @@ impl Page {
             Self::General => "settings-general",
             Self::Shortcuts => "settings-shortcuts",
             Self::Connections => "settings-connections",
+            Self::Mcp => "settings-mcp",
             Self::Certificate => "settings-certificate",
             Self::Ports => "settings-ports",
             Self::Limits => "settings-limits",
-            Self::Contact => "settings-contact",
+            Self::Feedback => "settings-feedback",
+            Self::About => "settings-about",
         }
     }
 
@@ -86,10 +95,12 @@ impl Page {
             Self::General => &icons::SETTINGS,
             Self::Shortcuts => &glyphs::KEYBOARD,
             Self::Connections => &icons::LINK,
+            Self::Mcp => &icons::TERMINAL,
             Self::Certificate => &glyphs::LOCK,
             Self::Ports => &icons::GLOBE,
             Self::Limits => &icons::LIST,
-            Self::Contact => &icons::MESSAGE,
+            Self::Feedback => &icons::MESSAGE,
+            Self::About => &glyphs::INFO,
         }
     }
 
@@ -99,10 +110,12 @@ impl Page {
             Self::General => "grey",
             Self::Shortcuts => "purple",
             Self::Connections => "blue",
+            Self::Mcp => "red",
             Self::Certificate => "green",
             Self::Ports => "orange",
             Self::Limits => "pink",
-            Self::Contact => "cyan",
+            Self::Feedback => "cyan",
+            Self::About => "yellow",
         }
     }
 
@@ -138,9 +151,9 @@ impl SettingsWindow {
     fn ports(&self) -> Result<(u16, u16), &'static str> {
         let ports = parse_port(&self.port.text).zip(parse_port(&self.claude_port.text));
         match ports {
-            None => Err("A port is a number from 1024 to 65535"),
+            None => Err("Enter a number from 1024 to 65535"),
             Some((port, claude_port)) if port == claude_port => {
-                Err("The proxy and Claude Code need different ports")
+                Err("The proxy and MCP need different ports")
             }
             Some(ports) => Ok(ports),
         }
@@ -181,13 +194,31 @@ impl Peekwire {
 
     /// Looks for a new version and opens the page that says what came of it.
     pub fn show_updates(&mut self) {
-        self.settings_window.page = Page::General;
+        self.settings_window.page = Page::About;
         self.open_settings();
         self.check_for_updates();
     }
 
+    pub fn show_feedback(&mut self) {
+        self.settings_window.page = Page::Feedback;
+        self.open_settings();
+    }
+
+    pub fn show_mcp(&mut self) {
+        self.settings_window.page = Page::Mcp;
+        self.open_settings();
+    }
+
+    /// For when the proxy does not start, mostly because another program has its port.
+    pub fn show_ports(&mut self) {
+        self.settings_window.page = Page::Ports;
+        self.open_settings();
+    }
+
     /// Forgets everything but the page, which the window shows again the next time.
     fn close_settings(&mut self) {
+        // It was about the settings.
+        self.error = None;
         self.settings_window = SettingsWindow {
             page: self.settings_window.page,
             ..SettingsWindow::default()
@@ -261,6 +292,13 @@ impl Peekwire {
         } else {
             self.toggle_recording();
         }
+    }
+
+    /// Lets Claude Code in or shuts it out. [`Self::claude_command`] follows.
+    fn toggle_claude(&mut self) {
+        self.error = None;
+        let connects = self.claude_command.is_none();
+        self.ask_for(Change::ConnectClaude(connects));
     }
 
     fn toggle_claude_reading(&mut self) {
@@ -340,7 +378,11 @@ fn pages(state: &Peekwire, kit: &Kit) -> El {
             .height(ROW_HEIGHT)
             .avatar(page.tile(kit))
             .selected(state.settings_window.page == page)
-            .on_select(move |state: &mut Peekwire, _| state.settings_window.page = page)
+            .on_select(move |state: &mut Peekwire, _| {
+                // It was about the page before.
+                state.error = None;
+                state.settings_window.page = page;
+            })
             .build(kit)
             // The tile is wider than the icon that Rune leaves room for.
             .pl(12.)
@@ -363,30 +405,38 @@ fn page(state: &Peekwire, kit: &Kit, lists: &mut Vec<El>) -> El {
         .py(24.)
         .children(state.error.as_ref().map(|error| warning(error, kit)));
     content = match page {
-        Page::General => content
-            .child(general(state, kit))
-            .child(updates(state, kit)),
+        Page::General => content.child(general(state, kit)),
         Page::Shortcuts => content
             .child(global_shortcut(state, kit))
             .child(fixed_shortcuts(state, kit)),
         Page::Connections => {
             let has_apps = !state.read_apps.list().is_empty();
+            let failure = match &state.simulator {
+                SimulatorStatus::Failed(error) => Some(warning(error, kit)),
+                _ => None,
+            };
             content
+                .children(failure)
                 .child(connections(state, kit))
                 .children(has_apps.then(|| read_apps(state, kit)))
         }
+        Page::Mcp => mcp(state, content, kit),
         Page::Certificate => content.child(certificate(state, kit)),
         Page::Ports => content.child(ports(state, kit)),
         Page::Limits => content.child(limits(state, kit, lists)),
-        Page::Contact => content.child(contact::form(state, kit)).child(section(
+        Page::Feedback => content.child(feedback::form(state, kit)),
+        Page::About => content.child(version(state, kit)).child(section(
             "About Peekwire",
-            contact::links(kit),
+            about::links(kit),
             kit,
         )),
     };
     col()
         // Its own for every page, so each starts scrolled to the top.
         .key(format!("{}-scroll", page.key()))
+        // Rune would fade between them, with the texts of both on top of each other.
+        .mount_whole()
+        .transition(Transition::none())
         .w_full()
         .h_full()
         .scroll(ScrollSpec::default())
@@ -425,9 +475,8 @@ fn general(state: &Peekwire, kit: &Kit) -> El {
             setting("Appearance", None, appearance, kit),
             setting(
                 login.label,
-                needs_approval.then_some(
-                    "Waits until you allow it in System Settings → General → Login Items.",
-                ),
+                needs_approval
+                    .then_some("Allow Peekwire in System Settings → General → Login Items."),
                 login.build(kit),
                 kit,
             ),
@@ -436,24 +485,25 @@ fn general(state: &Peekwire, kit: &Kit) -> El {
     )
 }
 
-fn updates(state: &Peekwire, kit: &Kit) -> El {
+/// Which version this is, and what is known about newer ones.
+fn version(state: &Peekwire, kit: &Kit) -> El {
     let view = &state.updates.view;
     let is_disabled = *view == View::Disabled;
     let hint = match view {
         View::Disabled => "This build does not update itself.".to_string(),
         View::Starting | View::Idle => "Not checked yet.".to_string(),
         View::Checking => "Checking…".to_string(),
-        View::UpToDate => "This is the newest version.".to_string(),
+        View::UpToDate => "Peekwire is up to date.".to_string(),
         View::Downloading(version) => format!("Downloading {version}…"),
         View::Installing(version) => format!("Installing {version}…"),
         View::Installed(version) => format!("{version} is installed."),
         View::Ready(version) => {
-            format!("{version} is ready. Restarting empties the list of requests.")
+            format!("{version} is ready. Restarting clears the list of requests.")
         }
         View::DownloadRequired(version) => {
-            format!("{version} is out. Peekwire cannot replace itself where it is now.")
+            format!("{version} is available, but Peekwire cannot update itself in this folder.")
         }
-        View::Error(error) => format!("Could not check: {error}"),
+        View::Error(error) => format!("The update failed: {error}"),
     };
     let (label, press): (_, fn(&mut Peekwire)) = match view {
         View::Ready(_) => ("Restart", Peekwire::install_update),
@@ -477,12 +527,12 @@ fn updates(state: &Peekwire, kit: &Kit) -> El {
         toggle: Peekwire::toggle_update_checks,
     };
     section(
-        "Updates",
+        "Version",
         vec![
             setting(&format!("Peekwire {VERSION}"), Some(&hint), button, kit),
             setting(
                 checks.label,
-                Some("Downloads new versions and tells you when one is ready."),
+                Some("Downloads new versions and installs them when you quit."),
                 checks.build(kit),
                 kit,
             ),
@@ -506,9 +556,9 @@ fn global_shortcut(state: &Peekwire, kit: &Kit) -> El {
         && state.settings.shortcut.is_some()
         && state.registered_shortcut.is_none();
     let shortcut_hint = if is_refused {
-        "Does not work: macOS refused it, probably because another app uses it. Choose another one."
+        "This shortcut does not work. Another app may be using it. Try a different one."
     } else {
-        "Click it and press the new keys, or ⌫ for none."
+        "Click to change it. Press ⌫ to remove it."
     };
     let title = "Start and stop recording";
     let row = setting(title, Some(shortcut_hint), shortcut, kit);
@@ -546,65 +596,86 @@ fn connections(state: &Peekwire, kit: &Kit) -> El {
         is_enabled: is_running,
         toggle: Peekwire::toggle_mac,
     };
-    let claude = Toggle {
-        key: "settings-claude",
-        label: "Claude Code",
-        is_on: state.claude_command.is_some(),
-        is_enabled: is_running,
-        toggle: Peekwire::toggle_claude,
-    };
-    let set_up = Button::new("Set Up…")
-        // It opens in the main window, where another dialog may be open.
-        .disabled(!is_running || state.has_dialog())
-        .on_press(|state: &mut Peekwire| {
-            if let Some(app) = &state.app {
-                app.open();
-            }
-            state.open_claude_setup();
-        })
-        .build(kit)
-        .key("settings-claude-setup");
-    let only_reads = state.settings.claude_only_reads;
-    let claude_reading = Toggle {
-        key: "settings-claude-reading",
-        label: "Claude Code only reads",
-        is_on: only_reads,
-        is_enabled: true,
-        toggle: Peekwire::toggle_claude_reading,
-    };
-    let claude_controls = row()
-        .items_center()
-        .gap(12.)
-        .child(set_up)
-        .child(claude.build(kit));
     section(
         "Connections",
         vec![
             setting(
                 simulators.label,
-                Some("Connects those that are running and those that start later."),
+                Some("Connects running devices now, and new ones when they start."),
                 simulators.build(kit),
                 kit,
             ),
             setting(mac.label, None, mac.build(kit), kit),
-            setting(
-                claude.label,
-                Some(match only_reads {
-                    true => "Lets it look at the requests.",
-                    false => "Lets it look at the requests and make mocks.",
-                }),
-                claude_controls,
-                kit,
-            ),
-            setting(
-                claude_reading.label,
-                Some("It cannot make mocks or switch them on and off."),
-                claude_reading.build(kit),
-                kit,
-            ),
         ],
         kit,
     )
+}
+
+/// Adds what Claude Code may do through the server in [`crate::claude`], and how it gets there.
+fn mcp(state: &Peekwire, content: El, kit: &Kit) -> El {
+    let claude = Toggle {
+        key: "settings-claude",
+        label: "Claude Code",
+        is_on: state.claude_command.is_some(),
+        is_enabled: state.changes.is_some(),
+        toggle: Peekwire::toggle_claude,
+    };
+    let only_reads = state.settings.claude_only_reads;
+    let claude_reading = Toggle {
+        key: "settings-claude-reading",
+        label: "Limit Claude Code to reading",
+        is_on: only_reads,
+        is_enabled: true,
+        toggle: Peekwire::toggle_claude_reading,
+    };
+    let rows = vec![
+        setting(
+            claude.label,
+            Some(match only_reads {
+                true => "Can view requests.",
+                false => "Can view requests and create mocks.",
+            }),
+            claude.build(kit),
+            kit,
+        ),
+        setting(
+            claude_reading.label,
+            Some("When on, Claude Code cannot create mocks or turn them on and off."),
+            claude_reading.build(kit),
+            kit,
+        ),
+    ];
+    let note = "MCP lets AI tools work with other apps. Only programs on this Mac can connect.";
+    let set_up = state.claude_command.as_ref().map(|command| {
+        step(
+            "Run this once in Terminal",
+            "Then restart Claude Code. The command contains a token that only works on this Mac. Do \
+             not share it. If you used a different port before, run claude mcp remove peekwire \
+             first.",
+            kit,
+        )
+        .child(code(state, "copy-claude-command", command.clone(), kit))
+    });
+    let mocks = (!only_reads).then(|| {
+        step(
+            "Mocks",
+            "Peekwire does not ask you before Claude Code creates a mock. New mocks go into the \
+             “Claude” group in the sidebar, where you can turn them all off at once.",
+            kit,
+        )
+    });
+    let failure = state.claude_error.as_ref().map(|error| warning(error, kit));
+    content
+        .children(failure)
+        .child(section("MCP", rows, kit).child(paragraph(note, kit)))
+        .children(set_up)
+        .child(step(
+            "Privacy",
+            "Everything that Claude Code reads is sent to Anthropic, including names and addresses in \
+             responses. Peekwire hides cookies, passwords and tokens that it recognizes by name.",
+            kit,
+        ))
+        .children(mocks)
 }
 
 /// The apps on this Mac whose https requests are read.
@@ -618,7 +689,7 @@ fn read_apps(state: &Peekwire, kit: &Kit) -> El {
             .key(format!("settings-remove-{app}"));
         setting(app, None, remove, kit)
     });
-    section("Mac apps whose HTTPS is read", rows.collect(), kit)
+    section("Reading HTTPS from these Mac apps", rows.collect(), kit)
 }
 
 fn certificate(state: &Peekwire, kit: &Kit) -> El {
@@ -638,10 +709,10 @@ fn certificate(state: &Peekwire, kit: &Kit) -> El {
         .key("settings-distrust");
     let trust_hint = match state.trusts_certificate {
         Some(true) => {
-            "Peekwire can read the HTTPS of Mac apps. Without the trust, it stops reading all of \
-             them. Simulators and emulators are not affected."
+            "Peekwire needs this to read HTTPS from Mac apps. Simulators and emulators do not need \
+             it."
         }
-        Some(false) => "Not trusted. macOS asks you when you first read the HTTPS of a Mac app.",
+        Some(false) => "Not trusted. macOS will ask you when you first read HTTPS from a Mac app.",
         None => "Not known yet.",
     };
     section(
@@ -650,8 +721,8 @@ fn certificate(state: &Peekwire, kit: &Kit) -> El {
             setting(
                 "File",
                 Some(
-                    "For devices and tools that you set up yourself. Never share the key beside it, \
-                     peekwire-ca-key.pem.",
+                    "Use it to set up other devices and tools. Never share peekwire-ca-key.pem, \
+                     the private key in the same folder.",
                 ),
                 show,
                 kit,
@@ -682,7 +753,7 @@ fn ports(state: &Peekwire, kit: &Kit) -> El {
         }),
         field(
             "settings-claude-port",
-            "Claude Code",
+            "MCP",
             &window.claude_port,
             |state| &mut state.settings_window.claude_port,
         ),
@@ -690,8 +761,8 @@ fn ports(state: &Peekwire, kit: &Kit) -> El {
     let note = match window.ports() {
         Err(problem) => warning(problem, kit),
         Ok(_) => paragraph(
-            "New ports count once you quit Peekwire and open it again. After a new port for Claude \
-             Code, set it up again too.",
+            "Quit and reopen Peekwire to use the new ports. If you change the MCP port, set up \
+             Claude Code again.",
             kit,
         ),
     };
@@ -749,7 +820,7 @@ fn limits(state: &Peekwire, kit: &Kit, lists: &mut Vec<El>) -> El {
         setting("Bodies", None, row().w(120.).child(bodies), kit),
     ];
     section("Keep at most", rows, kit).child(paragraph(
-        "When a new request goes beyond this, the oldest requests or bodies are removed.",
+        "When a limit is reached, Peekwire removes the oldest ones.",
         kit,
     ))
 }
@@ -930,10 +1001,12 @@ mod tests {
                 vec![
                     "settings-simulators",
                     "settings-mac",
-                    "settings-claude",
                     "settings-remove-Notes",
-                    "settings-claude-reading",
                 ],
+            ),
+            (
+                Page::Mcp,
+                vec!["settings-claude", "settings-claude-reading"],
             ),
             (
                 Page::Certificate,
@@ -965,10 +1038,50 @@ mod tests {
         assert!(window.state.settings.claude_only_reads);
         assert_eq!(window.state.trusts_certificate, None);
 
+        let shows = |window: &Runtime<Peekwire>, label: &str| {
+            let elements = window.elements();
+            elements.iter().any(|it| it.text.as_deref() == Some(label))
+        };
+        window.click(Page::Mcp.key());
+        draw(&mut window);
+        assert!(!shows(&window, "claude mcp add"));
+        // The command is on the same page, not in the main window.
+        window.state.claude_command = Some("claude mcp add".into());
+        window.invalidate();
+        draw(&mut window);
+        assert!(shows(&window, "claude mcp add"));
+        assert!(!window.state.has_dialog());
+
+        // Why it cannot connect stays on its page, also after the window was closed.
+        window.state.claude_command = None;
+        window.state.claude_error = Some("Port 9193 is taken".into());
+        window.invalidate();
+        draw(&mut window);
+        assert!(shows(&window, "Port 9193 is taken"));
+
+        // A simulator that does not connect says why where the user switched it on.
+        window.state.simulator = SimulatorStatus::Failed("No simulator".into());
         window.click(Page::Connections.key());
         draw(&mut window);
-        window.click("settings-claude-setup");
-        assert!(window.state.shows_claude_setup);
+        assert!(shows(&window, "No simulator"));
+    }
+
+    #[test]
+    fn say_which_version_this_is() {
+        let mut state = peekwire(None);
+        state.show_updates();
+        let mut window = Runtime::new(state, view, WINDOW_SIZE, Env::new(true, 2.));
+        draw(&mut window);
+        let shows = |window: &Runtime<Peekwire>, label: &str| {
+            let elements = window.elements();
+            elements.iter().any(|it| it.text.as_deref() == Some(label))
+        };
+        assert!(shows(&window, &format!("Peekwire {VERSION}")));
+
+        window.state.show_feedback();
+        window.invalidate();
+        draw(&mut window);
+        assert!(shows(&window, "Report a problem or share an idea"));
     }
 
     #[test]

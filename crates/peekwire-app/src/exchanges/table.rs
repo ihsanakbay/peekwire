@@ -12,7 +12,7 @@ use regex::bytes::{Regex, RegexBuilder};
 
 use crate::proxy::{self, Client, Event, Message, Paused, THIS_MAC, WebSocketMessage};
 
-use super::body_text::{fields_text, header_fields};
+use super::body_text::{charset, decode, fields_text, header_fields};
 
 /// How many bytes of bodies are kept altogether unless the user chooses otherwise.
 const MAX_BODIES: usize = 500 * 1024 * 1024;
@@ -431,9 +431,16 @@ impl Filter {
         };
         // Any few letters are somewhere in the bytes of an image.
         let in_text = |bytes: &Bytes| pattern.is_match(bytes) && str::from_utf8(bytes).is_ok();
+        let in_body = |message: &Message, body: &Bytes| match charset(&message.headers) {
+            // In another charset the bytes of the same text are other ones.
+            Some(charset) => {
+                decode(body, Some(charset)).is_some_and(|text| pattern.is_match(text.as_bytes()))
+            }
+            None => in_text(body),
+        };
         let in_message = |message: &Message| {
             pattern.is_match(fields_text(&header_fields(&message.headers)).as_bytes())
-                || message.body.as_ref().is_some_and(in_text)
+                || message.body.as_ref().is_some_and(|it| in_body(message, it))
         };
         in_message(&exchange.request)
             || response.is_some_and(in_message)
@@ -853,12 +860,14 @@ impl ExchangeTable {
         self.refresh();
     }
 
-    /// Makes room for new bodies and messages. The exchanges stay in the list without theirs.
+    /// Makes room for new bodies and messages by dropping the oldest tenth. The exchanges stay in
+    /// the list without theirs.
     fn drop_old_bodies(&mut self) {
-        let most = self.limits.bodies;
-        if self.body_bytes <= most {
+        if self.body_bytes <= self.limits.bodies {
             return;
         }
+        // Less than the limit, or the next body would have it look through everything again.
+        let most = self.limits.bodies - self.limits.bodies / 10;
         let mut total = 0;
         let mut kept = 0;
         let mut has_dropped = false;

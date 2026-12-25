@@ -44,15 +44,15 @@ impl MessageForm {
         };
         match &message.body {
             Some(body) if str::from_utf8(body).is_ok() => {
-                form.body = TextEdit::new(body_text(body).text);
+                form.body = TextEdit::new(body_text(body, None).text);
             }
             Some(body) => {
                 let size = format_size(body.len());
-                form.body_note = Some(format!("Sent as it is: binary data, {size}"));
+                form.body_note = Some(format!("Sent unchanged: binary data, {size}"));
             }
             None => {
                 form.body_note =
-                    Some("Sent as it is: still arriving or larger than 10 MB".to_string());
+                    Some("Sent unchanged: still arriving or larger than 10 MB".to_string());
             }
         }
         form

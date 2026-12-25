@@ -75,7 +75,7 @@ pub fn name_dialog(state: &Peekwire, kit: &Kit, overlays: &mut Vec<El>) {
     let (title, hint) = match &editor.named {
         Some(Named::NewScenario(_)) => (
             "New Scenario",
-            Some("It remembers which mocks of the group are on now."),
+            Some("A scenario remembers which mocks in the group are on."),
         ),
         Some(Named::Group(_)) => ("Rename Group", None),
         _ => ("Rename Scenario", None),

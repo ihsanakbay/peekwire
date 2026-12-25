@@ -576,6 +576,31 @@ mod tests {
         assert_eq!(uri.path(), "/users");
     }
 
+    #[test]
+    fn reads_only_the_simulators_that_have_the_certificate() {
+        let mut proxy = start_proxy("simulators");
+        let request = b"GET /users HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n";
+        let response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+        let ask = |proxy: &mut RunningProxy| {
+            let received = tunnel(proxy.addr, serve_once(response), request);
+            assert!(received.ends_with(b"ok"));
+            proxy.events.try_recv()
+        };
+        let trust = |proxy: &RunningProxy, simulators: &[&str]| {
+            let simulators = simulators.iter().map(|it| it.to_string()).collect();
+            *proxy.this_mac.trusting_simulators.write().unwrap() = Some(simulators);
+        };
+
+        // Its apps would not accept the certificate, and could not connect.
+        trust(&proxy, &["B-2"]);
+        let event = ask(&mut proxy);
+        assert!(matches!(event, Ok(Event::Encrypted { .. })), "{event:?}");
+
+        trust(&proxy, &["A-1", "B-2"]);
+        let event = ask(&mut proxy);
+        assert!(matches!(event, Ok(Event::Request { .. })), "{event:?}");
+    }
+
     /// Opens a tunnel to `https://example.com`, asks for `sent` in it and closes it. The app trusts
     /// `root` only.
     fn ask_encrypted(
@@ -1485,6 +1510,26 @@ mod tests {
         let mut proxy = start_proxy("unread-upload");
 
         let mut app = start_upload(proxy.addr, &format!("http://{closed}/"));
+        app.write_all(b"again").unwrap();
+
+        assert_eq!(
+            next_request_body(&mut proxy).unwrap().unwrap(),
+            "first again"
+        );
+    }
+
+    #[test]
+    fn records_a_request_that_ends_after_the_response() {
+        let closed = TcpListener::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let mut proxy = start_proxy("late-upload");
+
+        let mut app = start_upload(proxy.addr, &format!("http://{closed}/"));
+        let mut response = [0; 12];
+        app.read_exact(&mut response).unwrap();
+        assert_eq!(&response, b"HTTP/1.1 502");
         app.write_all(b"again").unwrap();
 
         assert_eq!(

@@ -11,14 +11,25 @@ const NETWORKSETUP: &str = "/usr/sbin/networksetup";
 /// Where the file with the previous settings has Peekwire's own address. No service has this name.
 const OWN_ADDRESS: &str = "";
 
-/// Expects networksetup, then the service and the address of each setting. An empty address stands
-/// for one that was off.
+/// Expects networksetup, the two addresses that are Peekwire's, of which the second can be empty,
+/// then the service and the address of each setting. An empty address stands for one that was off.
+///
+/// A setting that no longer points at Peekwire stays as it is: the user or a VPN has changed it
+/// since.
 const RESTORE_SCRIPT: &str = r#"
+own=$1
+old=$2
+shift 2
 while [ $# -ge 2 ]; do
-    if [ -n "$2" ]; then
-        "$0" -setautoproxyurl "$1" "$2"
-    else
-        "$0" -setautoproxystate "$1" off
+    now=$("$0" -getautoproxyurl "$1")
+    url=$(printf '%s\n' "$now" | sed -n 's/^URL: //p')
+    if printf '%s\n' "$now" | grep -qxF 'Enabled: Yes' && [ -n "$url" ] &&
+        { [ "$url" = "$own" ] || [ "$url" = "$old" ]; }; then
+        if [ -n "$2" ]; then
+            "$0" -setautoproxyurl "$1" "$2"
+        else
+            "$0" -setautoproxystate "$1" off
+        fi
     fi
     shift 2
 done
@@ -44,7 +55,7 @@ impl SystemProxy {
             eprintln!("could not save the Mac's proxy settings: {error}");
         }
         let proxy = Self {
-            restorer: spawn_restorer(NETWORKSETUP, &settings, &url)?,
+            restorer: spawn_restorer(NETWORKSETUP, &settings, [&url, ""])?,
         };
 
         // Some services, such as a VPN's, may refuse a proxy. One that accepts it is enough.
@@ -71,7 +82,8 @@ pub fn restore_leftover(addr: SocketAddr, previous: &Path) -> anyhow::Result<()>
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default();
     let settings = leftovers(Setting::read_all()?, &previous, &url);
-    drop(spawn_restorer(NETWORKSETUP, &settings, &url)?);
+    let old = previous[OWN_ADDRESS].as_str().unwrap_or_default();
+    drop(spawn_restorer(NETWORKSETUP, &settings, [&url, old])?);
     Ok(())
 }
 
@@ -123,15 +135,16 @@ impl Setting {
     }
 }
 
+/// `own` are the addresses of Peekwire, now and the last time. The second can be empty.
 fn spawn_restorer(
     networksetup: &str,
     settings: &[Setting],
-    peekwire: &str,
+    own: [&str; 2],
 ) -> anyhow::Result<Restorer> {
-    let mut args = vec![networksetup];
+    let mut args = vec![networksetup, own[0], own[1]];
     for Setting { service, url } in settings {
         // Never go back to Peekwire itself.
-        let url = url.as_deref().filter(|it| *it != peekwire);
+        let url = url.as_deref().filter(|it| !own.contains(it));
         args.extend([service, url.unwrap_or_default()]);
     }
     Restorer::new(RESTORE_SCRIPT, args)
@@ -192,26 +205,36 @@ mod tests {
         }
     }
 
-    /// Runs the restorer with a script that logs its arguments in place of networksetup.
+    /// Runs the restorer with a script in place of networksetup. It logs its arguments, and says
+    /// that every service but `Changed` still points at Peekwire.
     #[test]
     fn restores_the_previous_settings() {
         let dir = env::temp_dir().join(format!("peekwire-restore-{}", process::id()));
         fs::create_dir_all(&dir).unwrap();
         let (script, log) = (dir.join("networksetup"), dir.join("log"));
+        let peekwire = pac_url(([127, 0, 0, 1], 9191).into());
         fs::write(
             &script,
-            "#!/bin/sh\nprintf '%s|' \"$@\" >> \"$(dirname \"$0\")/log\"\necho >> \"$(dirname \"$0\")/log\"\n",
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = -getautoproxyurl ]; then\n\
+                 case \"$2\" in Changed) echo 'URL: http://example.com/vpn.pac';; \
+                 *) echo 'URL: {peekwire}';; esac\necho 'Enabled: Yes'\nexit\nfi\n\
+                 printf '%s|' \"$@\" >> \"$(dirname \"$0\")/log\"\n\
+                 echo >> \"$(dirname \"$0\")/log\"\n"
+            ),
         )
         .unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-        let peekwire = pac_url(([127, 0, 0, 1], 9191).into());
         let settings = [
             setting("Wi-Fi", None),
             setting("My \"LAN\"", Some("http://example.com/a.pac")),
+            // The user or a VPN has set another one while Peekwire was connected.
+            setting("Changed", None),
             setting("USB", Some(&peekwire)),
         ];
 
-        let restorer = spawn_restorer(script.to_str().unwrap(), &settings, &peekwire).unwrap();
+        let own = [peekwire.as_str(), ""];
+        let restorer = spawn_restorer(script.to_str().unwrap(), &settings, own).unwrap();
         let proxy = SystemProxy { restorer };
         assert!(!log.exists());
         drop(proxy);
