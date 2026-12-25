@@ -1,0 +1,7 @@
+[workspace]
+resolver = "3"
+members = ["crates/peekwire-app", "crates/peekwire-cli", "crates/peekwire-engine"]
+
+# Without this the dependencies are so large that the linker warns about `__eh_frame`.
+[profile.dev.package."*"]
+opt-level = 1

@@ -1,0 +1,143 @@
+# Tests every push and pull request. When the version in crates/peekwire-app/Cargo.toml is one that
+# has not been released, a push to master also signs and releases it. Installed copies of Peekwire
+# find it there.
+name: Release
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+
+  release:
+    needs: test
+    # Nobody could download it from a private repository.
+    if: github.event_name == 'push' && !github.event.repository.private
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Is this version new?
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IS_SET_UP: ${{ secrets.MACOS_CERTIFICATE != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' && secrets.APPLE_NOTARY_KEY != '' && secrets.APPLE_NOTARY_KEY_ID != '' && secrets.APPLE_NOTARY_ISSUER_ID != '' && secrets.UPDATE_SIGNING_KEY != '' && vars.PEEKWIRE_TEAM_ID != '' && vars.PEEKWIRE_UPDATE_KEY != '' }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/peekwire-app/Cargo.toml)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$IS_SET_UP" != true ]; then
+            echo "::warning::Nothing is released until the secrets and variables in the README are set."
+          elif released=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[].tag_name'); then
+            grep -qxF "v$version" <<< "$released" || echo "is_new=true" >> "$GITHUB_OUTPUT"
+          else
+            exit 1
+          fi
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.version.outputs.is_new
+
+      - name: Install the tools that make a release
+        if: steps.version.outputs.is_new
+        run: |
+          rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' crates/peekwire-app/Cargo.toml)
+          rune() { cargo install --locked --git https://github.com/anomalyco/rune --rev "$rev" "$@"; }
+          rune rune-cli
+          rune rune-update --features manifest-sign --bin rune-update-sign
+          about=cargo-about-0.9.3-aarch64-apple-darwin
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/$about.tar.gz"
+          echo "45520df8680978a6e7c4023ace0e3f311c73efc208cd68e5a7f4ed4822fa0349  $about.tar.gz" | shasum -a 256 -c
+          tar -xzf "$about.tar.gz"
+          mv "$about/cargo-about" ~/.cargo/bin/
+
+      - name: Get the certificate ready
+        if: steps.version.outputs.is_new
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+        run: |
+          keychain=$RUNNER_TEMP/release.keychain-db
+          password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          base64 --decode <<< "$CERTIFICATE" > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary-key.p8"
+
+      - name: Make the app
+        if: steps.version.outputs.is_new
+        env:
+          # The app only updates itself when it is made with these two.
+          PEEKWIRE_TEAM_ID: ${{ vars.PEEKWIRE_TEAM_ID }}
+          PEEKWIRE_UPDATE_KEY: ${{ vars.PEEKWIRE_UPDATE_KEY }}
+          APPLE_NOTARY_KEY: ${{ runner.temp }}/notary-key.p8
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          identity="Developer ID Application"
+          scripts/make-licenses.sh "$RUNNER_TEMP/licenses.html"
+          rune bundle --manifest-path crates/peekwire-app/Cargo.toml --format app,app-zip \
+            --resource "$RUNNER_TEMP/licenses.html" \
+            --sign-identity "$identity" --notarize -o "$RUNNER_TEMP/bundle"
+          scripts/make-dmg.sh "$RUNNER_TEMP/bundle/Peekwire.app" "$RUNNER_TEMP/Peekwire-$VERSION.dmg"
+          cd "$RUNNER_TEMP"
+          mv bundle/*.app.zip "Peekwire-$VERSION.zip"
+          codesign --timestamp --sign "$identity" "Peekwire-$VERSION.dmg"
+          xcrun notarytool submit "Peekwire-$VERSION.dmg" --wait --key "$APPLE_NOTARY_KEY" \
+            --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID"
+          xcrun stapler staple "Peekwire-$VERSION.dmg"
+
+      - name: Release it
+        if: steps.version.outputs.is_new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cd "$RUNNER_TEMP"
+          files=https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION
+          # The sequence only has to grow from one release to the next.
+          rune-update-sign manifest --app peekwire --artifact desktop --channel stable \
+            --version "$VERSION" --sequence "$(date +%s)" --key-env UPDATE_SIGNING_KEY \
+            --target "darwin-aarch64=Peekwire-$VERSION.zip@$files/Peekwire-$VERSION.zip" \
+            --target "macos-arm64-dmg=Peekwire-$VERSION.dmg@$files/Peekwire-$VERSION.dmg" \
+            -o latest.json
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Peekwire $VERSION" \
+            --notes "Open the .dmg and drag Peekwire to Applications. From then on it updates itself." \
+            "Peekwire-$VERSION.dmg" "Peekwire-$VERSION.zip" latest.json
+
+      - name: Remove the keys
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
+          rm -f "$RUNNER_TEMP/notary-key.p8"

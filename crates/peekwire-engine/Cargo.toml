@@ -1,0 +1,17 @@
+[package]
+name = "peekwire-engine"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+http-body-util = "0.1"
+hudsucker = { version = "0.25", features = ["http2"] }
+# The version that hudsucker uses, but with the certificates that the Mac trusts.
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "native-tokio", "tls12"] }
+libc = "0.2"
+rustls-native-certs = "0.8"
+serde_json = "1"
+tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread", "sync", "time"] }

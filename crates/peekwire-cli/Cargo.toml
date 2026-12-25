@@ -1,0 +1,9 @@
+[package]
+name = "peekwire-cli"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+dirs = "7.0.0"
+peekwire-engine = { path = "../peekwire-engine" }

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Licenses in Peekwire</title>
+<style>
+:root { color-scheme: light dark; }
+body { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem; font: 15px/1.5 -apple-system, sans-serif; }
+h2 { margin-top: 3rem; font-size: 1rem; }
+pre { white-space: pre-wrap; font: 12px/1.5 ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<h1>Licenses</h1>
+<p>Peekwire is made with the software below. Thank you to everyone who wrote it.</p>
+<p>These packages come without a license file, so their texts below do not name the owner:</p>
+<ul>
+<li>Rune, which are procwatch and all whose names start with “rune”: Copyright (c) 2026 Anomaly</li>
+<li>alloc-stdlib: Copyright (c) 2016 Dropbox, Inc.</li>
+<li>asn1-rs-impl: Copyright (c) 2017 Pierre Chifflier</li>
+</ul>
+{{#each licenses}}
+<h2>{{#each used_by}}{{#unless @first}}, {{/unless}}{{crate.name}} {{crate.version}}{{/each}}</h2>
+<pre>{{text}}</pre>
+{{/each}}
+</body>
+</html>
