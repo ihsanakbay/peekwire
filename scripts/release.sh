@@ -2,16 +2,20 @@
 # Releases the version in crates/peekwire-app/Cargo.toml from this Mac: tests it, signs it, has Apple
 # check it and puts it on GitHub. Installed copies of Peekwire find it there.
 #
-# Needs rune, rune-update-sign, cargo-about and gh, the "Developer ID Application" certificate in
-# the keychain, and:
-#   APPLE_NOTARY_PROFILE     the name that `xcrun notarytool store-credentials` saved the key under
-#   UPDATE_SIGNING_KEY_FILE  the file with the seed that signs updates
+# Needs rune, rune-update-sign, cargo-about and gh, and in the keychain:
+#   the "Developer ID Application" certificate
+#   the key for Apple's check:    xcrun notarytool store-credentials peekwire ...
+#   the seed that signs updates:  security add-generic-password -s peekwire-update-key -a peekwire -w ...
 # Usage: release.sh
 set -eu
 
 cd "$(dirname "$0")/.."
-: "${APPLE_NOTARY_PROFILE:?}" "${UPDATE_SIGNING_KEY_FILE:?}"
-export APPLE_NOTARY_PROFILE
+for tool in rune rune-update-sign cargo-about gh; do
+  command -v "$tool" > /dev/null || { echo "$tool is not installed." >&2; exit 1; }
+done
+UPDATE_SIGNING_KEY=$(security find-generic-password -s peekwire-update-key -w) ||
+  { echo "The seed that signs updates is not in the keychain." >&2; exit 1; }
+export UPDATE_SIGNING_KEY APPLE_NOTARY_PROFILE=peekwire
 repo=ihsanakbay/peekwire
 identity="Developer ID Application"
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/peekwire-app/Cargo.toml)
@@ -52,7 +56,7 @@ xcrun stapler staple "$out/Peekwire-$version.dmg"
 files=https://github.com/$repo/releases/download/v$version
 # The sequence only has to grow from one release to the next.
 rune-update-sign manifest --app peekwire --artifact desktop --channel stable \
-  --version "$version" --sequence "$(date +%s)" --key-file "$UPDATE_SIGNING_KEY_FILE" \
+  --version "$version" --sequence "$(date +%s)" --key-env UPDATE_SIGNING_KEY \
   --target "darwin-aarch64=$out/Peekwire-$version.zip@$files/Peekwire-$version.zip" \
   --target "macos-arm64-dmg=$out/Peekwire-$version.dmg@$files/Peekwire-$version.dmg" \
   -o "$out/latest.json"
